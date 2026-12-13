@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cockpit</title>
+<style>
+  /* Performance rules, measured on the UR81 (profile_tv.py):
+     - only transform + opacity animate, on promoted layers (will-change)
+     - every gradient, blur and shadow is a pre-rendered image (tvcockpit.py --sync)
+     - a focus move touches exactly two elements
+     Live gradients + blur glows ran at ~4 fps here; this approach runs at ~56 fps. */
+  html,body{margin:0;width:1920px;height:1080px;overflow:hidden;background:#05060a;color:#f5f5f7;
+    font-family:"LG Smart UI","Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased;cursor:default}
+
+  /* one backdrop layer per item, half-res (960x540) scaled 2x by the GPU:
+     a focus change only flips opacity; no image is ever swapped or re-uploaded */
+  .bg{position:absolute;left:0;top:0;width:960px;height:540px;transform-origin:0 0;transform:scale(2);
+    background:center/cover no-repeat;opacity:0;transition:opacity .5s ease;will-change:opacity}
+  .bg.on{opacity:1}
+
+  .clock{position:absolute;left:112px;top:76px}
+  .time{font-size:84px;font-weight:300;letter-spacing:-1px;line-height:1}
+  .date{margin-top:12px;font-size:25px;color:rgba(245,245,247,.6);letter-spacing:.2px}
+
+  /* one pre-built title per item: changing focus never re-renders text */
+  .hero{position:absolute;left:112px;top:388px;opacity:0;transform:translateY(12px);will-change:transform,opacity;
+    transition:opacity .22s ease,transform .26s cubic-bezier(.2,.8,.2,1)}
+  .hero.on{opacity:1;transform:none}
+  .name{font-size:112px;font-weight:700;letter-spacing:-2.5px;line-height:1;white-space:nowrap}
+  .sub{margin-top:18px;font-size:26px;color:rgba(245,245,247,.62);height:32px}
+
+  /* app tiles: --s visible (fits the dock to the safe area), image 1.2x with a soft shadow baked in */
+  .tile{position:absolute;top:618px;width:var(--s);height:var(--s);opacity:.5;will-change:transform,opacity;
+    transition:transform .2s cubic-bezier(.2,.8,.2,1),opacity .2s ease}
+  .tile img{position:absolute;left:calc(var(--s) * -.1);top:calc(var(--s) * -.1);
+    width:calc(var(--s) * 1.2);height:calc(var(--s) * 1.2);display:block}
+  .ring{position:absolute;inset:-8px;border:5px solid #fff;border-radius:calc(var(--s, 200px) * .22 + 8px);opacity:0;
+    transition:opacity .15s ease;will-change:opacity}
+  .tile.focus{opacity:1;transform:translateY(-12px) scale(1.1)}
+  .focus .ring{opacity:1}
+
+  /* inputs + settings */
+  .pill{position:absolute;top:890px;height:100px;border-radius:30px;background:rgba(255,255,255,.09);
+    display:flex;align-items:center;gap:22px;padding:0 36px 0 22px;opacity:.6;box-sizing:border-box;
+    will-change:transform,opacity;transition:transform .2s cubic-bezier(.2,.8,.2,1),opacity .2s ease}
+  .pill .ico{width:60px;height:60px;border-radius:16px;overflow:hidden;flex:none;background:rgba(255,255,255,.12)}
+  .pill .ico img{width:60px;height:60px;display:block}
+  .pill .t1{font-size:32px;font-weight:700;white-space:nowrap}
+  .pill .t2{font-size:21px;color:rgba(245,245,247,.62);margin-top:3px;white-space:nowrap}
+  .pill.ps5{background:linear-gradient(115deg,#0a4fd0,#2b84ff 70%,#36a3ff)}
+  .pill.ps5 .ico{background:rgba(255,255,255,.2)}
+  .pill.ps5 .t2{color:rgba(255,255,255,.85)}
+  .pill.gear{width:100px;padding:0;justify-content:center}
+  .pill .ring{border-radius:38px}
+  .pill.focus{opacity:1;transform:scale(1.06)}
+
+  .toast{position:absolute;right:112px;top:84px;background:#fff;color:#111;font-size:26px;font-weight:600;
+    padding:14px 30px;border-radius:999px;opacity:0;transition:opacity .25s;will-change:opacity}
+  .toast.show{opacity:1}
+</style>
+</head>
+<body>
+<div id="bgs"></div>
+<div class="clock"><div class="time" id="time"></div><div class="date" id="date"></div></div>
+<div id="heroes"></div>
+<div id="items"></div>
+<div class="toast" id="toast"></div>
+
+<script src="apps.js"></script>
+<script>
+(function () {
+  var KEY = { LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, OK: 13, BACK: 461 };
+  var data = window.TV || { dock: [], inputs: [] };
+  var $ = function (id) { return document.getElementById(id); };
+  var rows = [[], []], r = 0, col = [0, 0], cur = null;
+
+  // ---- luna bus (PalmServiceBridge is built into the webOS web runtime) ----
+  var bridges = [];  // keep a reference: a collected bridge drops its callback
+  function luna(uri, params, cb) {
+    try {
+      var b = new PalmServiceBridge();
+      b.onservicecallback = function (msg) {
+        var res; try { res = JSON.parse(msg); } catch (e) { res = { returnValue: false }; }
+        bridges.splice(bridges.indexOf(b), 1);
+        if (cb) cb(res);
+      };
+      bridges.push(b);
+      b.call(uri, JSON.stringify(params || {}));
+    } catch (e) { if (cb) cb({ returnValue: false, preview: true }); }  // desktop preview
+  }
+  function launch(it) {
+    luna("luna://com.webos.applicationManager/launch", { id: it.id }, function (res) {
+      if (res.preview) toast("Preview: would open " + it.name);
+      else if (res.returnValue === false) toast("Can't open " + it.name);
+    });
+  }
+  var toastT;
+  function toast(t) {
+    var el = $("toast"); el.textContent = t; el.className = "toast show";
+    clearTimeout(toastT); toastT = setTimeout(function () { el.className = "toast"; }, 1800);
+  }
+
+  // ---- build (absolute positions: a focus change never triggers layout) ----
+  var items = $("items");
+  var bgByUrl = {};
+  function add(row, el, it, left) {
+    el.style.left = left + "px";
+    var ring = document.createElement("div"); ring.className = "ring"; el.appendChild(ring);
+    var hero = document.createElement("div"); hero.className = "hero";
+    hero.innerHTML = '<div class="name"></div><div class="sub"></div>';
+    hero.firstChild.textContent = it.name; hero.lastChild.textContent = it.sub || "";
+    $("heroes").appendChild(hero);
+    var bg = bgByUrl[it.bg];
+    if (!bg) {
+      bg = bgByUrl[it.bg] = document.createElement("div");
+      bg.className = "bg"; bg.style.backgroundImage = "url(" + it.bg + ")";
+      $("bgs").appendChild(bg);
+    }
+    var ci = rows[row].length;
+    rows[row].push({ el: el, it: it, hero: hero, bg: bg });
+    el.addEventListener("mouseenter", function () { focus(row, ci); });  // Magic Remote pointer
+    el.addEventListener("click", function () { launch(it); });
+    items.appendChild(el);
+  }
+  var n = data.dock.length, gap = 32;
+  var s = Math.min(200, Math.floor((1696 - (n - 1) * gap) / n));  // 1696 = 1920 minus overscan margins
+  document.documentElement.style.setProperty("--s", s + "px");
+  data.dock.forEach(function (a, i) {
+    var el = document.createElement("div");
+    el.className = "tile";
+    el.innerHTML = '<img src="' + a.tile + '" alt="">';
+    add(0, el, { id: a.id, name: a.title, sub: "", bg: a.bg }, 112 + i * (s + gap));
+  });
+  var x = 112;
+  data.inputs.forEach(function (i) {
+    var el = document.createElement("div");
+    var name = i.ps5 ? "PS5" : i.title.replace(/\s*set-?top box/i, "");
+    el.className = "pill" + (i.ps5 ? " ps5" : "");
+    el.innerHTML = '<div class="ico">' + (i.icon ? '<img src="' + i.icon + '" alt="">' : "") + "</div>" +
+      '<div><div class="t1">' + name + '</div><div class="t2">' + i.port + "</div></div>";
+    add(1, el, { id: i.id, name: name, sub: i.port + (i.ps5 ? " · Game console" : ""), bg: i.bg }, x);
+    x += (i.ps5 ? 300 : 330) + 28;
+    el.style.width = (i.ps5 ? 300 : 330) + "px";
+  });
+  (function () {  // Screen Share: Miracast app; AirPlay needs nothing (Mac/iPhone start it themselves)
+    var el = document.createElement("div");
+    el.className = "pill";
+    el.style.width = "340px";
+    el.innerHTML = '<div class="ico" style="display:flex;align-items:center;justify-content:center">' +
+      '<svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#f5f5f7" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+      '<path d="M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1"/><path d="M12 15l5 6H7z"/></svg></div>' +
+      '<div><div class="t1">Screen Share</div><div class="t2">AirPlay · Miracast</div></div>';
+    add(1, el, { id: "com.webos.app.miracast", name: "Screen Share",
+                 sub: "AirPlay from your Mac or iPhone works anytime", bg: "bg/settings.jpg" }, x);
+    x += 340 + 28;
+  })();
+  (function () {
+    var el = document.createElement("div");
+    el.className = "pill gear";
+    el.innerHTML = '<svg width="50" height="50" viewBox="0 0 24 24" fill="none" stroke="#f5f5f7" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+      '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>';
+    add(1, el, { id: "com.palm.app.settings", name: "Settings", sub: "TV settings", bg: "bg/settings.jpg" }, x);
+  })();
+
+  // ---- focus: flips classes on the old and new item only (no text, image or layout work) ----
+  function focus(row, ci) {
+    var next = rows[row][ci];
+    if (!next || next === cur) return;
+    if (cur) {
+      cur.el.classList.remove("focus"); cur.hero.classList.remove("on");
+      if (cur.bg !== next.bg) cur.bg.classList.remove("on");
+    }
+    next.el.classList.add("focus"); next.hero.classList.add("on"); next.bg.classList.add("on");
+    cur = next; r = row; col[row] = ci;
+  }
+  function move(dr, dc) {
+    var row = Math.max(0, Math.min(rows.length - 1, r + dr));
+    if (!rows[row].length) row = r;
+    var ci = Math.max(0, Math.min(rows[row].length - 1, (dr ? col[row] : col[r] + dc)));
+    focus(row, ci);
+  }
+  document.addEventListener("keydown", function (e) {
+    var k = e.keyCode;
+    if (k === KEY.LEFT) move(0, -1);
+    else if (k === KEY.RIGHT) move(0, 1);
+    else if (k === KEY.UP) move(-1, 0);
+    else if (k === KEY.DOWN) move(1, 0);
+    else if (k === KEY.OK) { if (cur) launch(cur.it); }
+    else if (k !== KEY.BACK) return;   // Back on the home screen: stay here
+    e.preventDefault();
+  });
+
+  // ---- clock ----
+  function tick() {
+    var d = new Date();
+    $("time").textContent = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    $("date").textContent = d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
+  }
+  tick(); setInterval(tick, 10000);
+  document.addEventListener("webOSRelaunch", tick);
+  document.addEventListener("visibilitychange", function () { if (!document.hidden) tick(); });
+  focus(0, 0);
+})();
+</script>
+</body>
+</html>

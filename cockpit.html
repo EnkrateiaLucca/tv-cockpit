@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#06060a">
+<title>TV Cockpit</title>
+<style>
+  :root{
+    --bg:#06060a; --card:#15151c; --line:rgba(255,255,255,.09);
+    --txt:#f6f6f8; --dim:#8b8b97;
+    --ok:#39d98a; --off:#ff5d6c;
+    --amb:#2b6cff;                 /* ambient hue, retinted on focus */
+    /* 10-foot scale: everything grows with the viewport, capped for phones */
+    --unit: clamp(15px, 2.4vw, 30px);
+    --radius: clamp(20px, 2.6vw, 34px);
+    --gap: clamp(14px, 2.2vw, 30px);
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+  html,body{margin:0; height:100%; background:var(--bg); color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"SF Pro Display",Inter,system-ui,sans-serif;
+    -webkit-font-smoothing:antialiased; overscroll-behavior:none}
+  /* ambient glow that follows focus */
+  body::before{content:""; position:fixed; inset:0; pointer-events:none; z-index:0;
+    background:
+      radial-gradient(90% 60% at 50% -8%, color-mix(in srgb, var(--amb) 42%, transparent), transparent 70%),
+      radial-gradient(70% 50% at 50% 115%, color-mix(in srgb, var(--amb) 20%, transparent), transparent 70%);
+    transition:background .6s ease; opacity:.9}
+  body{display:flex; flex-direction:column; align-items:center;
+    padding:max(20px,env(safe-area-inset-top)) var(--unit) calc(24px + env(safe-area-inset-bottom))}
+  .wrap{position:relative; z-index:1; width:100%; max-width:1180px; margin:auto 0;
+    display:flex; flex-direction:column; gap:var(--gap)}
+
+  /* ---- header ---- */
+  header{display:flex; align-items:center; gap:12px; padding:2px var(--unit) 0}
+  .dot{width:10px; height:10px; border-radius:50%; background:var(--dim); transition:.3s;
+    flex:none}
+  .dot.on{background:var(--ok); box-shadow:0 0 16px 2px color-mix(in srgb,var(--ok) 70%,transparent)}
+  .dot.off{background:var(--off)}
+  header h1{flex:1; margin:0; font-size:clamp(15px,1.7vw,22px); font-weight:600; letter-spacing:.2px}
+  header .status{font-size:clamp(12px,1.3vw,16px); color:var(--dim); font-weight:500}
+  .pwr{flex:none; width:clamp(42px,4.2vw,58px); aspect-ratio:1; border-radius:50%;
+    border:1px solid var(--line); background:var(--card); color:var(--txt);
+    display:grid; place-items:center; cursor:pointer; transition:.15s}
+  .pwr svg{width:46%; height:46%}
+  .pwr:focus-visible,.pwr:hover{outline:none; border-color:var(--off); color:var(--off);
+    transform:scale(1.08)}
+
+  /* ---- app rail ---- */
+  .apps{display:grid; grid-template-columns:repeat(2,1fr); gap:var(--gap)}
+  @media (min-width:680px){ .apps{grid-template-columns:repeat(3,1fr)} }
+  .app{appearance:none; border:0; background:none; padding:0; cursor:pointer;
+    display:flex; flex-direction:column; align-items:center; gap:clamp(8px,1vw,14px);
+    outline:none}
+  .art{position:relative; width:100%; aspect-ratio:1; border-radius:24%;
+    overflow:hidden; background:var(--card);
+    box-shadow:0 10px 30px rgba(0,0,0,.5), inset 0 0 0 1px var(--line);
+    transition:transform .28s cubic-bezier(.2,.8,.2,1), box-shadow .28s}
+  .art img{width:100%; height:100%; object-fit:cover; display:block}
+  .app .name{font-size:clamp(13px,1.45vw,19px); font-weight:600; color:var(--dim);
+    letter-spacing:.2px; transition:color .2s}
+  /* tvOS-style focus: one clear focus, lift + glow + accent ring */
+  .app:is(:focus-visible,:hover,.sel) .art{transform:scale(1.07) translateY(-6px);
+    box-shadow:0 20px 48px rgba(0,0,0,.6),
+      0 0 0 3px color-mix(in srgb,var(--c) 85%,white 0%),
+      0 0 40px 2px color-mix(in srgb,var(--c) 55%,transparent)}
+  .app:is(:focus-visible,:hover,.sel) .name{color:var(--txt)}
+  .app.missing .art{filter:grayscale(.85); opacity:.42}
+  .app.missing .name::after{content:" · not installed"; color:var(--off); font-weight:500}
+
+  /* ---- PS5 hero ---- */
+  .ps5{position:relative; border:0; width:100%; cursor:pointer; text-align:left; color:#fff;
+    border-radius:var(--radius); overflow:hidden; padding:clamp(20px,2.6vw,34px);
+    background:linear-gradient(115deg,#0a52cf 0%,#2b84ff 55%,#17c8ff 100%);
+    box-shadow:0 14px 40px rgba(16,90,220,.35); transition:transform .2s, box-shadow .2s; outline:none}
+  .ps5 .row{display:flex; align-items:center; gap:clamp(14px,1.8vw,24px)}
+  .ps5 .pad{width:clamp(44px,5vw,70px); height:clamp(44px,5vw,70px); flex:none; opacity:.95}
+  .ps5 .big{font-size:clamp(23px,3vw,42px); font-weight:750; letter-spacing:.4px; line-height:1}
+  .ps5 .sub{font-size:clamp(13px,1.5vw,20px); opacity:.9; font-weight:500; margin-top:6px}
+  .ps5 .chev{margin-left:auto; font-size:clamp(26px,3vw,40px); opacity:.9}
+  .ps5:is(:focus-visible,:hover,.sel){transform:scale(1.015);
+    box-shadow:0 20px 60px rgba(40,130,255,.55), 0 0 0 3px rgba(255,255,255,.75)}
+
+  /* ---- inputs ---- */
+  .section{font-size:clamp(11px,1.1vw,14px); text-transform:uppercase; letter-spacing:1.6px;
+    color:var(--dim); font-weight:650; padding:0 var(--unit); margin-bottom:-6px}
+  .chips{display:flex; gap:clamp(8px,1vw,14px); flex-wrap:wrap}
+  .chip{border:1px solid var(--line); background:var(--card); color:var(--txt);
+    border-radius:999px; padding:clamp(10px,1.2vw,16px) clamp(16px,1.8vw,26px);
+    font-size:clamp(14px,1.4vw,19px); font-weight:560; cursor:pointer; transition:.15s; outline:none}
+  .chip:is(:focus-visible,:hover,.sel){border-color:color-mix(in srgb,var(--amb) 80%,white);
+    background:color-mix(in srgb,var(--amb) 18%,var(--card)); transform:scale(1.04)}
+
+  /* ---- volume ---- */
+  .vol{display:flex; align-items:center; justify-content:center; gap:clamp(12px,1.6vw,22px)}
+  .vbtn{border:1px solid var(--line); background:var(--card); color:var(--txt);
+    border-radius:20px; height:clamp(56px,6vw,76px); cursor:pointer; display:grid; place-items:center;
+    transition:.15s; outline:none; flex:1; max-width:220px}
+  .vbtn svg{width:clamp(22px,2.4vw,30px); height:clamp(22px,2.4vw,30px)}
+  .vbtn.mute{flex:0 0 auto; width:clamp(72px,8vw,120px)}
+  .vbtn:is(:focus-visible,:hover,.sel){transform:scale(1.05);
+    border-color:color-mix(in srgb,var(--amb) 70%,white); background:color-mix(in srgb,var(--amb) 14%,var(--card))}
+
+  /* ---- type on TV + remote ---- */
+  .kbd{display:flex; gap:10px}
+  .kbd input{flex:1; min-width:0; height:clamp(56px,6vw,76px); padding:0 18px; border-radius:20px;
+    border:1px solid var(--line); background:var(--card); color:var(--txt); font-size:17px; outline:none}
+  .kbd input:focus{border-color:color-mix(in srgb,var(--amb) 80%,white)}
+  .kbd .vbtn{flex:0 0 auto; max-width:none; padding:0 18px; font-size:15px; font-weight:650}
+  .row3{display:grid; grid-template-columns:repeat(3,1fr); gap:10px}
+  .row3 .vbtn,.dpad .vbtn{max-width:none; font-size:16px; font-weight:600}
+  .dpad{display:grid; grid-template-columns:repeat(3,1fr); gap:10px; max-width:340px; width:100%; margin:0 auto}
+  .dpad .ok{font-weight:750; background:color-mix(in srgb,var(--amb) 22%,var(--card))}
+
+  .chip.on{background:#f6f6f8; color:#111; border-color:#f6f6f8}
+
+  .dim{opacity:.32; pointer-events:none; filter:saturate(.4)}
+
+  /* ---- wake overlay ---- */
+  .wake{display:none; position:fixed; inset:0; z-index:5; flex-direction:column;
+    align-items:center; justify-content:center; gap:22px; background:rgba(5,5,9,.86);
+    backdrop-filter:blur(8px)}
+  .wake.show{display:flex}
+  .wake .tv{font-size:clamp(54px,8vw,90px)}
+  .wake p{color:var(--dim); font-size:clamp(15px,1.6vw,20px); margin:0}
+  .wakebtn{border:0; cursor:pointer; color:#04240f; font-weight:750;
+    font-size:clamp(17px,1.8vw,24px); padding:clamp(16px,1.8vw,22px) clamp(40px,5vw,70px);
+    border-radius:999px; background:linear-gradient(115deg,#39d98a,#2bb6ea);
+    box-shadow:0 14px 40px rgba(43,182,234,.4); transition:transform .15s}
+  .wakebtn:is(:focus-visible,:hover){outline:none; transform:scale(1.04)}
+
+  .toast{position:fixed; left:50%; bottom:calc(30px + env(safe-area-inset-bottom)); z-index:9;
+    transform:translateX(-50%) translateY(20px); background:#fff; color:#111;
+    padding:13px 24px; border-radius:999px; font-size:clamp(14px,1.4vw,18px); font-weight:600;
+    opacity:0; pointer-events:none; transition:.25s; box-shadow:0 10px 30px rgba(0,0,0,.4)}
+  .toast.show{opacity:1; transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap">
+  <header>
+    <span class="dot" id="dot"></span>
+    <h1>Living Room TV</h1>
+    <span class="status" id="status">…</span>
+    <button class="pwr focusable" id="pwr" title="Power" aria-label="Power">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+        <path d="M12 3v9"/><path d="M6.5 7a8 8 0 1 0 11 0"/></svg>
+    </button>
+  </header>
+
+  <div class="apps" id="apps"></div>
+
+  <button class="ps5 focusable" id="ps5" data-accent="#1f8bff">
+    <div class="row">
+      <svg class="pad" viewBox="0 0 48 32" fill="currentColor" aria-hidden="true">
+        <path d="M14 3h20a11 11 0 0 1 11 11v4a11 11 0 0 1-11 11H14A11 11 0 0 1 3 18v-4A11 11 0 0 1 14 3Zm-2 7v12m-3-9H6m3 6H6m3-3H6m27-3h.02M38 15h.02M35.5 12.5h.02M35.5 17.5h.02"
+          stroke="currentColor" stroke-width="2.4" stroke-linecap="round" fill="none"/></svg>
+      <div>
+        <div class="big">PS5</div>
+        <div class="sub" id="ps5sub">Switch to HDMI 2</div>
+      </div>
+      <span class="chev">›</span>
+    </div>
+  </button>
+
+  <div class="section">Inputs</div>
+  <div class="chips" id="inputs"></div>
+
+  <div class="section">Home button opens</div>
+  <div class="chips">
+    <button class="chip" id="hoCockpit" onclick="takeover(1)">Cockpit</button>
+    <button class="chip" id="hoLG" onclick="takeover(0)">LG Home</button>
+  </div>
+
+  <div class="section">Type on TV</div>
+  <div class="kbd">
+    <input id="kbd" type="text" placeholder="Type, then Send"
+      autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send">
+    <button class="vbtn" id="peekBtn" onclick="peek()">Hide</button>
+    <button class="vbtn" onclick="sendText()">Send</button>
+  </div>
+  <div class="row3">
+    <button class="vbtn" onclick="act('/api/del?n=1')">⌫ Delete</button>
+    <button class="vbtn" onclick="act('/api/enter','Enter')">Enter ⏎</button>
+    <button class="vbtn" onclick="act('/api/del?n=64','Field cleared')">✕ Clear</button>
+  </div>
+
+  <div class="section">Remote</div>
+  <div class="dpad">
+    <span></span><button class="vbtn" onclick="act('/api/btn?k=up')" aria-label="Up">▲</button><span></span>
+    <button class="vbtn" onclick="act('/api/btn?k=left')" aria-label="Left">◀</button>
+    <button class="vbtn ok" onclick="act('/api/btn?k=ok')">OK</button>
+    <button class="vbtn" onclick="act('/api/btn?k=right')" aria-label="Right">▶</button>
+    <button class="vbtn" onclick="act('/api/btn?k=home')" aria-label="Home">⌂</button>
+    <button class="vbtn" onclick="act('/api/btn?k=down')" aria-label="Down">▼</button>
+    <button class="vbtn" onclick="act('/api/btn?k=back')" aria-label="Back">↩</button>
+  </div>
+
+  <div class="section">Volume</div>
+  <div class="vol">
+    <button class="vbtn focusable" data-accent="#2b6cff" onclick="act('/api/vol?d=down','Vol −')" aria-label="Volume down">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 12h14"/></svg>
+    </button>
+    <button class="vbtn mute focusable" data-accent="#2b6cff" onclick="act('/api/mute','Mute')" aria-label="Mute">
+      <svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M16 9l5 6M21 9l-5 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" fill="none"/></svg>
+    </button>
+    <button class="vbtn focusable" data-accent="#2b6cff" onclick="act('/api/vol?d=up','Vol +')" aria-label="Volume up">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+  </div>
+</div>
+
+<div class="wake" id="wake">
+  <div class="tv">📺</div>
+  <p>TV is in standby</p>
+  <button class="wakebtn" id="wakebtn" onclick="wake()">Wake the TV</button>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+window.__CFG__ = null; /*__CONFIG__*/
+const CONFIG = window.__CFG__ || {apps:{}, inputs:[], ps5_input:"HDMI_2"};
+
+// fixed display order + fallbacks (so it renders even before pairing)
+const APPS = [
+  {key:"netflix", name:"Netflix",     accent:"#e50914"},
+  {key:"prime",   name:"Prime Video", accent:"#1399ff"},
+  {key:"max",     name:"HBO Max",     accent:"#8a8ff0"},
+  {key:"appletv", name:"Apple TV+",   accent:"#d6d6de"},
+  {key:"disney",  name:"Disney+",     accent:"#2f6bff"},
+  {key:"youtube", name:"YouTube",     accent:"#ff2a2a"},
+  {key:"rakuten", name:"Rakuten TV",  accent:"#d0101d"},
+  {key:"filmin",  name:"Filmin",      accent:"#18e6a0"},
+];
+
+const $ = s => document.querySelector(s);
+let toastT;
+function toast(msg, bad){
+  const t=$('#toast'); t.textContent=msg;
+  t.style.background=bad?'#ff5d6c':'#fff'; t.style.color=bad?'#fff':'#111';
+  t.classList.add('show'); clearTimeout(toastT);
+  toastT=setTimeout(()=>t.classList.remove('show'),1400);
+}
+function buzz(){ try{navigator.vibrate&&navigator.vibrate(12)}catch(e){} }
+async function act(path,label){
+  buzz();
+  try{ const r=await fetch(path); const j=await r.json();
+    if(j.error) toast(label+': '+j.error,true); else if(label) toast(label);
+  }catch(e){ toast('No connection',true); }
+}
+function launch(id,name){ if(!id){toast(name+' not installed',true);return;} act('/api/launch?id='+encodeURIComponent(id),name); }
+function ps5(){ act('/api/input?id='+encodeURIComponent(CONFIG.ps5_input),'PS5 → '+CONFIG.ps5_input.replace('_',' ')); }
+function wake(){ act('/api/on','Waking TV…'); setTimeout(poll,3500); }
+
+// Type into the focused TV field. POST body, not URL: this can be a password.
+async function sendText(){
+  const el=$('#kbd'); const text=el.value; if(!text) return;
+  buzz();
+  try{
+    const r=await fetch('/api/type',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});
+    const j=await r.json();
+    if(j.error) toast('Type: '+j.error,true); else { el.value=''; toast('Typed on TV'); }
+  }catch(e){ toast('No connection',true); }
+}
+function showTakeover(on){ $('#hoCockpit').classList.toggle('on',!!on); $('#hoLG').classList.toggle('on',!on); }
+async function takeover(on){
+  buzz();
+  try{ const j=await (await fetch('/api/takeover?on='+on)).json();
+    showTakeover(j.takeover); toast(j.takeover?'Home → Cockpit':'Home → LG Home');
+  }catch(e){ toast('No connection',true); }
+}
+function peek(){
+  const el=$('#kbd'), hide=el.type==='text';
+  el.type=hide?'password':'text'; $('#peekBtn').textContent=hide?'Show':'Hide';
+}
+
+// ambient hue follows focus
+function setAmb(hex){ document.documentElement.style.setProperty('--amb', hex); }
+
+// ---- build app rail ----
+const appsEl=$('#apps');
+APPS.forEach(a=>{
+  const cfg = CONFIG.apps[a.key] || {};
+  const id = cfg.id; const found = cfg.found !== false && !!id || Object.keys(CONFIG.apps).length===0;
+  const b=document.createElement('button');
+  b.className='app focusable'+((id||Object.keys(CONFIG.apps).length===0)?'':' missing');
+  b.style.setProperty('--c', a.accent);
+  b.dataset.accent=a.accent;
+  b.innerHTML=`<div class="art"><img src="icons/${a.key}.png" alt="${a.name}" loading="eager"></div><div class="name">${cfg.name||a.name}</div>`;
+  b.onclick=()=>launch(id, cfg.name||a.name);
+  appsEl.appendChild(b);
+});
+
+// PS5 accent + label
+$('#ps5').onclick=ps5;
+if(CONFIG.ps5_input) $('#ps5sub').textContent='Switch to '+CONFIG.ps5_input.replace('_',' ');
+
+// power button: context-aware (off→wake, on→power off)
+let tvOn=false;
+$('#pwr').onclick=()=>{ tvOn ? act('/api/off','Power off') : wake(); };
+
+// ---- inputs ----
+const inEl=$('#inputs');
+function renderInputs(){
+  inEl.innerHTML='';
+  (CONFIG.inputs||[]).forEach(i=>{
+    if(!i.id) return;
+    const c=document.createElement('button');
+    c.className='chip focusable'; c.dataset.accent='#2b6cff';
+    c.textContent=i.label||i.id;
+    c.onclick=()=>act('/api/input?id='+encodeURIComponent(i.id), i.label||i.id);
+    inEl.appendChild(c);
+  });
+}
+renderInputs();
+
+// ---- D-pad / remote focus navigation (on top of touch) ----
+function focusables(){ return [...document.querySelectorAll('.focusable')].filter(e=>e.offsetParent!==null); }
+function moveFocus(dir){
+  const list=focusables(); if(!list.length) return;
+  const cur=document.activeElement; let i=list.indexOf(cur);
+  if(i<0){ list[0].focus(); return; }
+  const cols = window.matchMedia('(min-width:680px)').matches ? 4 : 2;
+  // only the app grid is 2D; treat the rest as linear
+  const inApps = cur.classList.contains('app');
+  let n=i;
+  if(dir==='right') n=i+1;
+  else if(dir==='left') n=i-1;
+  else if(dir==='down') n = inApps ? i+cols : i+1;
+  else if(dir==='up')   n = inApps ? i-cols : i-1;
+  n=Math.max(0,Math.min(list.length-1,n));
+  list[n]&&list[n].focus();
+}
+document.addEventListener('keydown',e=>{
+  const k=e.key;
+  if(e.target && e.target.tagName==='INPUT'){        // typing in the text box: Enter sends, arrows edit
+    if(k==='Enter'){ e.preventDefault(); sendText(); }
+    return;
+  }
+  if(['ArrowRight','ArrowLeft','ArrowUp','ArrowDown'].includes(k)){
+    e.preventDefault();
+    moveFocus(k.replace('Arrow','').toLowerCase());
+  } else if(k==='Enter'){ document.activeElement&&document.activeElement.click&&document.activeElement.click(); }
+});
+document.addEventListener('focusin',e=>{
+  const a=e.target.dataset&&e.target.dataset.accent;
+  if(a) setAmb(a);
+});
+
+// ---- liveness ----
+async function poll(){
+  try{
+    const r=await fetch('/api/state'); const j=await r.json();
+    tvOn=!!j.on;
+    if('takeover' in j) showTakeover(j.takeover);
+    $('#dot').className='dot '+(tvOn?'on':'off');
+    $('#status').textContent=tvOn?(j.volume!=null?'On · vol '+j.volume+(j.muted?' · muted':''):'On'):'Standby';
+    $('#wake').classList.toggle('show',!tvOn);
+    $('#wrap').classList.toggle('dim',!tvOn);
+  }catch(e){ $('#dot').className='dot'; $('#status').textContent='…'; }
+}
+poll(); setInterval(poll,5000);
+// start focus on the first app for remote users
+window.addEventListener('load',()=>{ const f=focusables()[0]; f&&f.focus({preventScroll:true}); });
+</script>
+</body>
+</html>

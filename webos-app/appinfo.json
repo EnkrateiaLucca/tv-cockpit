@@ -1,0 +1,15 @@
+{
+  "id": "com.tvcockpit.app",
+  "version": "1.0.0",
+  "vendor": "TV Cockpit",
+  "type": "web",
+  "main": "index.html",
+  "title": "Cockpit",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "bgColor": "#050507",
+  "iconColor": "#050507",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "requiredACG": ["application.launcher"]
+}
